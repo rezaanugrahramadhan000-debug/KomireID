@@ -173,7 +173,7 @@ const gambarCache = new Map(), gambarJalan = new Map();
 let gambarUkuran = 0;
 async function ambilGambar(target) {
   const headers = { 'user-agent': 'Mozilla/5.0 (Linux; Android 10; K)', referer: imageHosts.get(target.host) };
-  const r = await request(target.href, undefined, { headers, responseType: 'arraybuffer', langsung: true, maxRedirects: 3, maxContentLength: 15e6 });
+  const r = await request(target.href, undefined, { headers, responseType: 'arraybuffer', maxRedirects: 3, maxContentLength: 15e6 });
   const type = String(r.headers['content-type'] || '');
   if (r.status !== 200 || !/^image\/(jpeg|png|webp|gif|avif)/.test(type)) return;
   gambarCache.set(target.href, { type, data: r.data });
