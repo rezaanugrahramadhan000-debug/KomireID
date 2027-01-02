@@ -13,13 +13,13 @@ export function dorong(u, { kunci, jenis = 'umum', judul, isi, tujuan = '', ...t
   const id = kunci || `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const item = { id, jenis, judul, isi: String(isi).slice(0, 120), tujuan, t: Date.now(), ...tambahan };
   u.kotak = [item, ...(u.kotak || []).filter((x) => x.id !== id)].slice(0, 50);
-  simpan();
+  simpan(u);
   kirimKe(u, item);
 }
 // Hanya perangkat yang sesinya masih login yang menerima push.
 async function kirimKe(u, item) {
   for (const p of (u.fcm || []).filter((x) => u.sesi.includes(x.sesi))) {
-    if (!await kirimFcm({ token: p.token }, item)) { u.fcm = u.fcm.filter((x) => x !== p); simpan(); }
+    if (!await kirimFcm({ token: p.token }, item)) { u.fcm = u.fcm.filter((x) => x !== p); simpan(u); }
   }
 }
 export const kirimUmum = (item) => kirimFcm({ topic: 'umum' }, item);
@@ -31,10 +31,15 @@ function itemStreak(u) {
   return u && Date.now() >= t && belumBaca(u) ? [{ id: 'streak' + hari, jenis: 'streak', judul: 'Jaga streak bacamu', isi: 'Hari ini kamu belum membaca. Baca satu chapter yuk.', tujuan: 'beranda', t }] : [];
 }
 
-// Season dan streak tidak disimpan, jadi dipush berkala. Yang sudah dikirim diingat selama server hidup.
-const terkirim = new Set();
+// Season dan streak tidak disimpan, jadi dipush berkala. Yang sudah dikirim diingat selama server hidup
+// (dengan waktu kirim, supaya catatannya bisa dibuang lagi dan tidak menumpuk di memori).
+const terkirim = new Map();
 export async function cekTerjadwal() {
-  const baru = (x, kunci) => Date.now() - x.t < 3600000 && !terkirim.has(kunci) && terkirim.add(kunci);
+  if (terkirim.size > 2000) {
+    const kedaluwarsa = Date.now() - 86400000;
+    for (const [k, t] of terkirim) { if (t < kedaluwarsa) terkirim.delete(k); else break; }
+  }
+  const baru = (x, kunci) => Date.now() - x.t < 3600000 && !terkirim.has(kunci) && (terkirim.set(kunci, Date.now()), true);
   for (const x of itemSeason()) if (baru(x, x.id)) await kirimUmum(x);
   for (const u of semuaUser()) for (const x of itemStreak(u)) if (baru(x, x.id + u.sesi[0])) await kirimKe(u, x);
 }
@@ -64,7 +69,7 @@ export async function notif(req, res, path, versi) {
   u.pantau = Object.fromEntries((Array.isArray(d.komik) ? d.komik : []).slice(0, 100)
     .filter((x) => x && /^[\w%-]{1,180}$/.test(x.id))
     .map((x) => [x.id, { judul: String(x.judul || '').slice(0, 150), ch: lama[x.id]?.ch ?? null }]));
-  simpan();
+  simpan(u);
   return json(res, 200, {});
 }
 
@@ -83,7 +88,7 @@ export async function cekKomikBaru(terbaru) {
         const p = u.pantau?.[id];
         if (!p) continue;
         if (p.ch !== null && n > p.ch) dorong(u, { kunci: 'k' + id, jenis: 'chapter', judul: p.judul || 'Komik favorit', isi: `Chapter ${n} sudah tersedia`, tujuan: 'komik-' + id });
-        if (p.ch === null || n > p.ch) { p.ch = n; simpan(); }
+        if (p.ch === null || n > p.ch) { p.ch = n; simpan(u); }
       }
       await new Promise((r) => setTimeout(r, 1500));
     }

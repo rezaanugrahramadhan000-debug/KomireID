@@ -14,6 +14,7 @@ import { notif, cekKomikBaru, cekTerjadwal, kirimUmum } from './notif.js';
 import { chat } from './chat.js';
 import { teman } from './teman.js';
 import os from 'node:os';
+import v8 from 'node:v8';
 import { createHash } from 'node:crypto';
 
 // Hemat RAM (paket Railway kecil) dan jangan sampai satu error mematikan server.
@@ -26,6 +27,7 @@ const jejak = (apa) => {
   if (process.uptime() < 90 || heap > 200) console.log(`[jejak ${process.uptime().toFixed(1)}s ${heap.toFixed(0)}MB] ${apa}`);
 };
 jejak('data selesai dimuat');
+const batasHeap = v8.getHeapStatistics().heap_size_limit;
 
 const { request } = voratoon;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -35,6 +37,22 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.jpg': 'image/jpeg', '.png
 const sharp = await import('sharp').then((m) => m.default, () => null);
 sharp?.cache(false);
 sharp?.concurrency(1);
+
+// Antrean: batasi pekerjaan berat yang berjalan bersamaan supaya puncak memori tetap kecil.
+// Tanpa ini, satu kali buka beranda menembak puluhan halaman sekaligus (cheerio memakan RAM besar).
+function antrean(maks) {
+  let jalan = 0; const tunggu = [];
+  const lanjut = () => {
+    while (jalan < maks && tunggu.length) {
+      const { fn, ok, no } = tunggu.shift();
+      jalan++;
+      Promise.resolve().then(fn).then(ok, no).finally(() => { jalan--; lanjut(); });
+    }
+  };
+  return (fn) => new Promise((ok, no) => { tunggu.push({ fn, ok, no }); lanjut(); });
+}
+const antreScrape = antrean(Number(process.env.SCRAPE_CONCURRENCY) || 6);
+const antreGambar = antrean(4);
 
 // Sumber data: scraper, hasilnya disimpan sementara di memori agar situs sumber tidak dibanjiri.
 const sources = [
@@ -47,6 +65,21 @@ const sources = [
 const cache = new Map();
 // Data lama (maksimal 1 jam) langsung dipakai sambil diperbarui di belakang layar.
 const pending = new Map();
+// Cache hasil scrape dibatasi jumlah entri DAN total ukurannya (bukan cuma jumlah entri).
+let cacheUkuran = 0;
+function simpanKeCache(key, data, menit) {
+  const lama = cache.get(key);
+  if (lama) { cacheUkuran -= lama.ukuran || 0; cache.delete(key); }
+  let ukuran = 0;
+  try { ukuran = Buffer.byteLength(JSON.stringify(data)); } catch {}
+  cache.set(key, { data, expires: Date.now() + menit * 60 * 1000, ukuran });
+  cacheUkuran += ukuran;
+  while (cache.size > 150 || (cacheUkuran > 12e6 && cache.size > 1)) {
+    const [k, v] = cache.entries().next().value;
+    cache.delete(k);
+    cacheUkuran -= v.ukuran || 0;
+  }
+}
 async function scrape(source, action, input) {
   const key = source.name + ':' + action + ':' + (input || '');
   const hit = cache.get(key);
@@ -54,12 +87,11 @@ async function scrape(source, action, input) {
   if (!pending.has(key)) {
     const job = (async () => {
       jejak('ambil ' + key);
-      const r = await source.actions[action].run(input);
+      const r = await antreScrape(() => source.actions[action].run(input));
       if (!r.ok) throw new Error(source.name + ' ' + r.data.message);
-      if (cache.size >= 150) cache.delete(cache.keys().next().value);
       const minutes = action === 'chapter' ? 60 : action === 'detail' || action === 'chapters' ? 15 : 3;
       jejak('selesai ' + key);
-      cache.set(key, { data: r.data, expires: Date.now() + minutes * 60 * 1000 });
+      simpanKeCache(key, r.data, minutes);
       return r.data;
     })().finally(() => pending.delete(key));
     pending.set(key, job);
@@ -93,6 +125,7 @@ async function cekSistem() {
     CPU: `${os.cpus()[0]?.model || 'tidak terbaca'} • ${os.availableParallelism()} core`,
     RAM: `${gb(os.freemem())} kosong dari ${gb(os.totalmem())}`,
     'RAM server': (process.memoryUsage().rss / 1048576).toFixed(0) + ' MB',
+    Heap: `${(process.memoryUsage().heapUsed / 1048576).toFixed(0)} / ${(batasHeap / 1048576).toFixed(0)} MB`,
     Disk: disk,
     'Node.js': process.version,
     'Nyala selama': Math.floor(process.uptime() / 60) + ' menit' } };
@@ -102,22 +135,32 @@ async function cekSistem() {
 const imageHosts = new Map();
 function img(u, source) {
   if (!u) return u;
-  imageHosts.set(new URL(u).host, source.referer);
+  const host = new URL(u).host;
+  if (!imageHosts.has(host) && imageHosts.size >= 400) imageHosts.delete(imageHosts.keys().next().value);
+  imageHosts.set(host, source.referer);
   return '/img?u=' + encodeURIComponent(u);
 }
 const kecil = (u) => u && u + '&w=360';
 // Cover diperkecil jadi WebP; kalau sharp gagal, kirim gambar asli.
 const coverCache = new Map();
+let coverUkuran = 0;
 async function perkecil(key, g) {
   if (!sharp) return g;
-  if (!coverCache.has(key)) {
-    try {
-      const data = await sharp(g.data).resize({ width: 300, withoutEnlargement: true }).webp({ quality: 68 }).toBuffer();
-      if (coverCache.size >= 200) coverCache.delete(coverCache.keys().next().value);
-      coverCache.set(key, { type: 'image/webp', data });
-    } catch { return g; }
-  }
-  return coverCache.get(key);
+  const ada = coverCache.get(key);
+  if (ada) return ada;
+  try {
+    const data = await sharp(g.data, { limitInputPixels: 50e6, sequentialRead: true })
+      .resize({ width: 300, withoutEnlargement: true }).webp({ quality: 68 }).toBuffer();
+    const isi = { type: 'image/webp', data };
+    coverCache.set(key, isi);
+    coverUkuran += data.length;
+    while (coverCache.size > 200 || (coverUkuran > 8e6 && coverCache.size > 1)) {
+      const [k, v] = coverCache.entries().next().value;
+      coverCache.delete(k);
+      coverUkuran -= v.data.length;
+    }
+    return isi;
+  } catch { return g; }
 }
 // Halaman chapter dikirim sebagai WebP selebar maksimal 900px. Kalau tidak jadi lebih kecil, pakai aslinya.
 const halamanCache = new Map(), halamanJalan = new Map();
@@ -128,17 +171,18 @@ async function ringankan(key, g) {
   if (!halamanJalan.has(key)) halamanJalan.set(key, (async () => {
     let hasil = g;
     try {
-      const m = await sharp(g.data).metadata();
+      const opsi = { limitInputPixels: 50e6, sequentialRead: true };
+      const m = await sharp(g.data, opsi).metadata();
       // WebP tidak bisa lebih tinggi dari 16383px.
       if (m.height * Math.min(1, 900 / m.width) <= 16383) {
-        const data = await sharp(g.data).resize({ width: 900, withoutEnlargement: true }).webp({ quality: 68, effort: 2 }).toBuffer();
+        const data = await sharp(g.data, opsi).resize({ width: 900, withoutEnlargement: true }).webp({ quality: 68, effort: 2 }).toBuffer();
         if (data.length < g.data.length) hasil = { type: 'image/webp', data };
       }
     } catch {}
     halamanCache.set(key, hasil);
     halamanUkuran += hasil.data.length;
     for (const [k, v] of halamanCache) {
-      if (halamanUkuran <= 25e6) break;
+      if (halamanUkuran <= 12e6) break;
       halamanCache.delete(k);
       halamanUkuran -= v.data.length;
     }
@@ -171,18 +215,18 @@ async function image(res, u, w) {
   res.writeHead(200, { 'Content-Type': g.type, 'Content-Length': g.data.length, 'Cache-Control': 'public, max-age=2592000, immutable' });
   res.end(g.data);
 }
-// Cache gambar di memori (maks. 30 MB, yang terlama dibuang).
+// Cache gambar di memori (maks. 16 MB, yang terlama dibuang).
 const gambarCache = new Map(), gambarJalan = new Map();
 let gambarUkuran = 0;
 async function ambilGambar(target) {
   const headers = { 'user-agent': 'Mozilla/5.0 (Linux; Android 10; K)', referer: imageHosts.get(target.host) };
-  const r = await request(target.href, undefined, { headers, responseType: 'arraybuffer', maxRedirects: 3, maxContentLength: 15e6 });
+  const r = await antreGambar(() => request(target.href, undefined, { headers, responseType: 'arraybuffer', maxRedirects: 3, maxContentLength: 15e6 }));
   const type = String(r.headers['content-type'] || '');
   if (r.status !== 200 || !/^image\/(jpeg|png|webp|gif|avif)/.test(type)) return;
   gambarCache.set(target.href, { type, data: r.data });
   gambarUkuran += r.data.length;
   for (const [k, v] of gambarCache) {
-    if (gambarUkuran <= 30e6) break;
+    if (gambarUkuran <= 16e6) break;
     gambarCache.delete(k);
     gambarUkuran -= v.data.length;
   }
@@ -292,13 +336,38 @@ async function api(res, url, id, c, n, req) {
   return send(res, 200, { pages });
 }
 
+// Hasil gzip file teks (index.html 330 KB) disimpan, jadi tidak dikompres ulang tiap permintaan.
+const gzFile = new Map();
 function sendFile(res, file, data) {
   const ext = path.extname(file);
   // HTML dan JS selalu dicek ulang; aset lain disimpan 1 hari.
   res.setHeader('Cache-Control', ext === '.html' || ext === '.js' ? 'no-cache' : 'public, max-age=86400');
   const type = TYPES[ext] || 'application/octet-stream';
+  const teks = /json|text/.test(type);
+  if (teks && res.gzip) {
+    let t = 0; try { t = fs.statSync(file).mtimeMs; } catch {}
+    let hit = gzFile.get(file);
+    if (!hit || hit.t !== t) {
+      hit = { t, buf: zlib.gzipSync(data) };
+      if (gzFile.size >= 8) gzFile.delete(gzFile.keys().next().value);
+      gzFile.set(file, hit);
+    }
+    res.writeHead(200, { 'Content-Type': type, 'Content-Encoding': 'gzip' });
+    return res.end(hit.buf);
+  }
   // Teks dikirim apa adanya (string) supaya file .json tidak di-stringify ulang.
-  send(res, 200, /json|text/.test(type) ? data.toString() : data, type);
+  send(res, 200, teks ? data.toString() : data, type);
+}
+
+// Versi aplikasi dihitung dari isi index.html; di-cache selama file belum berubah.
+let versiCache = { t: -1, v: '1.0.0' };
+function versiIndex() {
+  const f = path.join(PUBLIC, 'index.html');
+  try {
+    const t = fs.statSync(f).mtimeMs;
+    if (t !== versiCache.t) versiCache = { t, v: '1.0.0-' + createHash('md5').update(fs.readFileSync(f)).digest('hex').slice(0, 8) };
+  } catch {}
+  return versiCache.v;
 }
 
 function send(res, status, body, type = 'application/json') {
@@ -309,6 +378,23 @@ function send(res, status, body, type = 'application/json') {
   res.writeHead(status, head);
   res.end(data);
 }
+
+// Kalau heap mendekati batas, cache dibuang lebih dulu supaya server tidak kehabisan memori.
+function legaMemori() {
+  cache.clear(); cacheUkuran = 0;
+  gambarCache.clear(); gambarUkuran = 0;
+  halamanCache.clear(); halamanUkuran = 0;
+  coverCache.clear(); coverUkuran = 0;
+  gzFile.clear();
+}
+setInterval(() => {
+  const h = process.memoryUsage().heapUsed;
+  if (h > batasHeap * 0.7) {
+    console.log(`[memori] heap ${(h / 1048576).toFixed(0)}MB dari ${(batasHeap / 1048576).toFixed(0)}MB, cache dikosongkan`);
+    legaMemori();
+    if (global.gc) global.gc();
+  }
+}, 15000).unref();
 
 http.createServer(async (req, res) => {
   try {
@@ -339,16 +425,12 @@ http.createServer(async (req, res) => {
       }
       return send(res, 200, baca());
     }
-    if (url.pathname === '/api/versi') {
-      const isi = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'public/index.html'));
-      return send(res, 200, { versi: '1.0.0-' + createHash('md5').update(isi).digest('hex').slice(0, 8) });
-    }
+    if (url.pathname === '/api/versi') return send(res, 200, { versi: versiIndex() });
     if (url.pathname === '/api/admin/sumber') return adalahOwner(req) ? send(res, 200, await cekSistem()) : send(res, 403, { error: 'Khusus owner' });
     if (await chat(req, res, url.pathname)) return;
     if (await teman(req, res, url.pathname)) return;
     if (await akun(req, res, url.pathname)) return;
-    const versi = () => '1.0.0-' + createHash('md5').update(fs.readFileSync(path.join(PUBLIC, 'index.html'))).digest('hex').slice(0, 8);
-    if (await notif(req, res, url.pathname, versi)) return;
+    if (await notif(req, res, url.pathname, versiIndex)) return;
     if (a === 'cover') return await savedCover(res, b);
     if (a === 'img') return await image(res, url.searchParams.get('u'), url.searchParams.has('w'));
     // Genre yang benar-benar muncul di komik yang pernah dibuka.

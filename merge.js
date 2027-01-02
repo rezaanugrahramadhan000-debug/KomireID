@@ -23,7 +23,7 @@ export function createMerger(sources, scrape) {
     const punya = sources.filter((s) => s.actions[action]);
     if (!punya.length) return [];
     const jobs = punya.map((s) => scrape(s, action, input));
-    const limit = (p) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('lambat')), action === 'browse' ? 12000 : 4000).unref())]);
+    const limit = (p) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('lambat')), action === 'browse' ? 12000 : 7000).unref())]);
     let results = await Promise.allSettled(jobs.map(limit));
     // Belum ada satu pun yang selesai: tunggu penuh.
     if (results.every((r) => r.status === 'rejected')) results = await Promise.allSettled(jobs);
@@ -58,7 +58,7 @@ export function createMerger(sources, scrape) {
     const found = await Promise.all(sources.map(async (s) => {
       if (s === source) return { source: s, slug };
       try {
-        const { items } = await batas(scrape(s, 'search', main.title), 1500);
+        const { items } = await batas(scrape(s, 'search', main.title), 3000);
         const hit = items.find((c) => same(c, { title: main.title, mangaId: slug }));
         return hit && { source: s, slug: hit.mangaId };
       } catch { return null; }
@@ -69,7 +69,7 @@ export function createMerger(sources, scrape) {
   // Gabungan nomor chapter; tiap nomor menyimpan semua sumber yang punya.
   async function chapters(found) {
     const jobs = found.map((f) => scrape(f.source, 'chapters', f.slug));
-    let results = await Promise.allSettled(jobs.map((p) => batas(p, 2500)));
+    let results = await Promise.allSettled(jobs.map((p) => batas(p, 4000)));
     if (results.every((r) => r.status === 'rejected')) results = await Promise.allSettled(jobs);
     if (results.every((r) => r.status === 'rejected')) throw results[0].reason;
     const map = new Map();

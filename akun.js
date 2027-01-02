@@ -105,12 +105,35 @@ function simpanRedeem() {
   writeFileSync(tmp, JSON.stringify(redeemCodes)); renameSync(tmp, file);
 }
 if (adaBaru) queueMicrotask(() => simpan());
-function simpan() {
-  if (pakaiDb) return simpanDb('users', users);
+// Daftar id akun yang berubah sejak simpanan terakhir: yang ditulis ke MongoDB cuma itu.
+const kotor = new Set();
+let simpanTertunda = null;
+function tulisUsersFile() {
   const tmp = new URL(FILE instanceof URL ? FILE.href + '.tmp' : 'file://' + FILE + '.tmp');
   writeFileSync(tmp, JSON.stringify(users));
   renameSync(tmp, FILE);
 }
+// simpan(u) = hanya akun itu yang berubah. simpan() tanpa argumen = periksa semua akun.
+function simpan(u) {
+  if (u && typeof u === 'object') { const id = idCache.get(u); if (id) kotor.add(id); }
+  else if (typeof u === 'string') kotor.add(u);
+  if (pakaiDb) {
+    const berubah = kotor.size ? new Set(kotor) : null;
+    kotor.clear();
+    return simpanDb('users', users, berubah);
+  }
+  kotor.clear();
+  // Tulis ke file digabung supaya users.json tidak ditulis ulang tiap permintaan.
+  if (!simpanTertunda) simpanTertunda = setTimeout(() => { simpanTertunda = null; tulisUsersFile(); }, 400);
+  simpanTertunda.unref?.();
+}
+const simpanSekarang = () => {
+  if (!simpanTertunda) return;
+  clearTimeout(simpanTertunda); simpanTertunda = null;
+  try { tulisUsersFile(); } catch (e) { console.error('simpan users:', e.message); }
+};
+for (const sinyal of ['SIGTERM', 'SIGINT']) process.once(sinyal, simpanSekarang);
+process.on('exit', simpanSekarang);
 const hash = (t) => createHash('sha256').update(t).digest('hex');
 const token = (req) => /(?:^|;\s*)sesi=([a-f0-9]{64})/.exec(req.headers.cookie || '')?.[1];
 const cari = (req) => { const t = token(req); return t && Object.values(users).find((u) => u.sesi.includes(hash(t))); };
@@ -122,7 +145,10 @@ const asli = (u) => ({ nama: u.namaSendiri || u.nama, foto: fotoRingkas(u), xp: 
 const bolehUnduh = (u) => owner(u) || !!u?.unduh;
 // Privasi: profil terlihat secara bawaan, riwayat dan favorit tersembunyi sampai pemiliknya menyalakan.
 const privasi = (u) => ({ profil: true, riwayat: false, favorit: false, dilihat: true, ...u.privasi });
-const idDari = (u) => hash(Object.keys(users).find((k) => users[k] === u)).slice(0, 12);
+// Id publik tiap akun disimpan sekali di WeakMap — tidak perlu scan semua user tiap kali.
+const idCache = new WeakMap();
+for (const k of Object.keys(users)) idCache.set(users[k], hash(k).slice(0, 12));
+const idDari = (u) => (u && idCache.get(u)) || '';
 const publik = (u) => privasi(u).profil ? { ...asli(u), pid: idDari(u) } : { nama: 'Pengguna privat', foto: '', xp: u.xp, border: 'polos' };
 const saatHapus = [];
 export const pantauHapus = (f) => saatHapus.push(f);
@@ -146,7 +172,7 @@ const daftarPamer = (l) => (Array.isArray(l) ? l : []).slice(0, 20)
 const pribadi = (u) => u && { ...asli(u), pid: idDari(u), privasi: privasi(u), koin: u.koin, punya: owner(u) ? [...new Set([...u.punya, ...EKSKLUSIF])] : u.punya, admin: owner(u), unduh: bolehUnduh(u) };
 const tanggal = () => new Date(Date.now()+7*3600000).toISOString().slice(0,10);
 const TAHAP_BACA = [1,5,10,15,20,25,30,35,40,45,50,55,60];
-function hadiahKoin(u, n, jenis) { u.koin = (u.koin || 0) + n; u.riwayatHadiah ||= []; u.riwayatHadiah.push({jenis,n,t:tanggal()}); simpan(); }
+function hadiahKoin(u, n, jenis) { u.koin = (u.koin || 0) + n; u.riwayatHadiah ||= []; u.riwayatHadiah.push({jenis,n,t:tanggal()}); simpan(u); }
 function statusHadiah(u) { const h=u.hadiahHarian||{}; return { login: h.login===tanggal(), favorit:Object.keys(u.favoritHadiah||{}).length, bacaDetik:h.bacaTanggal===tanggal()?(h.bacaDetik||0):0, tahapBaca:h.bacaTanggal===tanggal()?(h.tahapBaca||[]):[], chat:!!u.hadiahChat }; }
 const MISI = [['baca',5,10,'Baca 5 chapter'],['baca',15,20,'Baca 15 chapter'],['baca',30,30,'Baca 30 chapter'],['chat',1,5,'Kirim 1 chat'],['chat',3,10,'Kirim 3 chat'],['simpan',1,5,'Simpan 1 komik'],['simpan',3,10,'Simpan 3 komik'],['buka',1,5,'Buka aplikasi hari ini']];
 // Progres harian (WIB); koin diklaim otomatis, sekali per misi per hari.
@@ -155,7 +181,7 @@ function misi(u, jenis) {
   const m = u.misi;
   if (jenis) m[jenis] = (m[jenis] || 0) + 1;
   MISI.forEach(([j, target, n], i) => { if ((m[j] || 0) >= target && !m.klaim.includes(i)) { m.klaim.push(i); hadiahKoin(u, n, 'misi-' + j); } });
-  simpan();
+  simpan(u);
 }
 const daftarMisi = (u) => MISI.map(([j, target, koin, judul], i) => ({ judul, koin, target, nilai: Math.min(u.misi[j] || 0, target), selesai: u.misi.klaim.includes(i) }));
 export function hadiahChat(u) { if (u) misi(u, 'chat'); if(!u || u.hadiahChat)return false; u.hadiahChat=true; hadiahKoin(u,20,'chat-global-pertama'); return true; }
@@ -189,7 +215,7 @@ async function cekGoogle(credential) {
 export function hadiah(req, kunci) {
   const u = cari(req);
   if (!u) return;
-  if (u.bacaTerakhir !== hari()) { u.bacaTerakhir = hari(); simpan(); }
+  if (u.bacaTerakhir !== hari()) { u.bacaTerakhir = hari(); simpan(u); }
   if (u.dibaca.includes(kunci) || Date.now() - u.terakhir < JEDA) return;
   arsipMusim(u);
   u.dibaca.push(kunci);
@@ -222,7 +248,7 @@ export async function akun(req, res, path) {
     let d; try{d=await badan(req);}catch{kirim(res,400,{error:'Permintaan tidak valid'});return true;}
     u.hadiahHarian ||= {}; const h=u.hadiahHarian, today=tanggal();
     if(d.jenis==='favorit'){const id=String(d.id||'').slice(0,180);if(!id){kirim(res,400,{error:'Komik tidak valid'});return true;}u.favoritHadiah||={};if(!u.favoritHadiah[id]){u.favoritHadiah[id]=true;misi(u,'simpan');hadiahKoin(u,20,'favorit:'+id);}}
-    else if(d.jenis==='baca'){if(h.bacaTanggal!==today){h.bacaTanggal=today;h.bacaDetik=0;h.tahapBaca=[];}const now=Date.now();if(now-(h.bacaPing||0)<55000){kirim(res,429,{error:'Tunggu sebentar'});return true;}h.bacaPing=now;h.bacaDetik=Math.min(3600,(h.bacaDetik||0)+60);for(const menit of TAHAP_BACA){if(h.bacaDetik>=menit*60&&!h.tahapBaca.includes(menit)){h.tahapBaca.push(menit);u.koin=(u.koin||0)+10;}}simpan();}
+    else if(d.jenis==='baca'){if(h.bacaTanggal!==today){h.bacaTanggal=today;h.bacaDetik=0;h.tahapBaca=[];}const now=Date.now();if(now-(h.bacaPing||0)<55000){kirim(res,429,{error:'Tunggu sebentar'});return true;}h.bacaPing=now;h.bacaDetik=Math.min(3600,(h.bacaDetik||0)+60);for(const menit of TAHAP_BACA){if(h.bacaDetik>=menit*60&&!h.tahapBaca.includes(menit)){h.tahapBaca.push(menit);u.koin=(u.koin||0)+10;}}simpan(u);}
     else {kirim(res,400,{error:'Hadiah tidak dikenal'});return true;}
     kirim(res,200,{user:pribadi(u),...statusHadiah(u)});
   } else if (path === '/api/hapus-akun' && req.method === 'POST') {
@@ -246,7 +272,7 @@ export async function akun(req, res, path) {
       if (p[k] && Number.isInteger(jml) && jml >= 0) (u.pamer.jumlah ||= {})[k] = Math.min(jml, 100000);
       else if (!p[k]) delete u.pamer.jumlah?.[k];
     }
-    simpan();
+    simpan(u);
     saatPrivasi(idDari(u), publik(u));
     kirim(res, 200, { user: pribadi(u) });
   } else if (/^\/api\/u\/[a-f0-9]{12}$/.test(path)) {
@@ -276,14 +302,15 @@ export async function akun(req, res, path) {
       buatUsername(u);
       const t = randomBytes(32).toString('hex');
       u.sesi = [...u.sesi, hash(t)].slice(-5);
-      simpan();
+      idCache.set(u, hash(p.sub).slice(0, 12));
+      simpan(u);
       kirim(res, 200, { user: pribadi(u) }, kue(req, t, 30 * 86400));
     } else {
       const u = cari(req);
       if (!u) { kirim(res, 401, { error: 'Login dulu' }); return true; }
       if (path === '/api/logout') {
         u.sesi = u.sesi.filter((h) => h !== hash(token(req)));
-        simpan();
+        simpan(u);
         kirim(res, 200, {}, kue(req, '', 0));
       } else if (path === '/api/profil') {
         if (typeof data.username === 'string') {
@@ -295,7 +322,7 @@ export async function akun(req, res, path) {
         // Foto dan nama pilihan sendiri, supaya ikut berubah di leaderboard & chat.
         if (typeof data.foto === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(data.foto)) u.fotoSendiri = data.foto;
         if (typeof data.nama === 'string' && data.nama.trim()) u.namaSendiri = data.nama.trim().slice(0, 30);
-        simpan();
+        simpan(u);
         saatPrivasi(idDari(u), publik(u)); // sync ke chat publik
         kirim(res, 200, { user: pribadi(u) });
       } else {
@@ -306,7 +333,7 @@ export async function akun(req, res, path) {
         else {
           if (!u.punya.includes(b.id)) { u.koin -= b.harga; u.punya.push(b.id); }
           if (b.id.startsWith('kn-')) u.kartu = b.id; else u.border = b.id;
-          simpan();
+          simpan(u);
           saatPrivasi(idDari(u), publik(u)); // sync border ke chat
           kirim(res, 200, { user: pribadi(u) });
         }
@@ -330,7 +357,7 @@ export async function akun(req, res, path) {
       if (!item) { kirim(res, 400, { error: 'Hadiah kartu nama tidak tersedia' }); return true; }
       u.punya ||= ['polos']; if (!u.punya.includes(item.id)) u.punya.push(item.id);
     } else { kirim(res, 400, { error: 'Jenis hadiah tidak valid' }); return true; }
-    hadiah.klaim.push(idDari(u)); simpanRedeem(); simpan();
+    hadiah.klaim.push(idDari(u)); simpanRedeem(); simpan(u);
     const namaHadiah = hadiah.jenis === 'border' ? BORDER.find(x=>x.id===hadiah.border)?.nama : hadiah.jenis === 'kartu' ? KARTU.find(x=>x.id===hadiah.kartu)?.nama : '';
     kirim(res, 200, { user: pribadi(u), pesan: hadiah.jenis === 'coin' ? `Berhasil! ${hadiah.jumlah} koin masuk ke saldo.` : `Berhasil! ${hadiah.jenis === 'kartu' ? 'Kartu nama' : 'Border'} ${namaHadiah} sudah masuk koleksimu.` });
   } else if (path === '/api/admin/redeem') {
@@ -419,8 +446,8 @@ export const adalahOwner = (req) => owner(cari(req));
 export const idPublik = idDari;
 export const userDariPid = (pid) => Object.values(users).find((u) => idDari(u) === pid);
 // Operasi saldo khusus fitur hadiah chat publik.
-export function potongKoin(u, n) { if (!u || !Number.isSafeInteger(n) || n < 1 || (u.koin || 0) < n) return false; u.koin -= n; simpan(); return true; }
-export function tambahKoinPid(pid, n) { const u = userDariPid(pid); if (!u || !Number.isSafeInteger(n) || n < 1) return false; u.koin = (u.koin || 0) + n; simpan(); return true; }
+export function potongKoin(u, n) { if (!u || !Number.isSafeInteger(n) || n < 1 || (u.koin || 0) < n) return false; u.koin -= n; simpan(u); return true; }
+export function tambahKoinPid(pid, n) { const u = userDariPid(pid); if (!u || !Number.isSafeInteger(n) || n < 1) return false; u.koin = (u.koin || 0) + n; simpan(u); return true; }
 export { simpan };
 export const profilPublik = publik;
 export const statusChat = (u) => {

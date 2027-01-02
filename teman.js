@@ -8,7 +8,7 @@ const FILE = new URL('./dm.json', import.meta.url);
 let dm = {};
 if (pakaiDb) dm = await muat('dm', FILE);
 else try { dm = JSON.parse(readFileSync(FILE, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-const simpanPesan = () => pakaiDb ? simpanDb('dm', dm) : writeFile(FILE, JSON.stringify(dm), (e) => e && console.error(e.message));
+const simpanPesan = (kotor) => pakaiDb ? simpanDb('dm', dm, kotor) : writeFile(FILE, JSON.stringify(dm), (e) => e && console.error(e.message));
 const kunci = (a, b) => [a, b].sort().join('_');
 pantauHapus((pid) => {
   for (const k of Object.keys(dm)) if (k.split('_').includes(pid)) delete dm[k];
@@ -30,7 +30,7 @@ const terakhirDilihat = (o) => o.privasi?.dilihat === false || !o.aktif ? null :
 function tandaiDiterima(u, saya) {
   for (const id of u.teman || []) {
     const t = dm[kunci(saya, id)]?.at(-1)?.t || 0;
-    if (t > (u.diterimaDm?.[id] || 0)) { (u.diterimaDm ||= {})[id] = t; simpan(); }
+    if (t > (u.diterimaDm?.[id] || 0)) { (u.diterimaDm ||= {})[id] = t; simpan(u); }
   }
 }
 
@@ -40,7 +40,7 @@ export async function teman(req, res, path) {
     if (u) tandaiDiterima(u, idPublik(u));
     if (path === '/api/notif') return false;
     // Dipanggil hanya saat aplikasi sedang dibuka di layar.
-    if (u && req.method === 'POST') { u.aktif = Date.now(); simpan(); }
+    if (u && req.method === 'POST') { u.aktif = Date.now(); simpan(u); }
     return json(res, 200, {});
   }
   const m = /^\/api\/(teman|dm)(?:\/([a-f0-9]{12}))?$/.exec(path);
@@ -56,11 +56,11 @@ export async function teman(req, res, path) {
   if (jenis === 'teman' && req.method === 'GET' && !pid) {
     const daftar = (u.teman || []).map((id) => {
       const o = orang(id), l = dm[kunci(saya, id)] || [], p = l.at(-1);
-      if (p && p.t > (u.diterimaDm?.[id] || 0)) { (u.diterimaDm ||= {})[id] = p.t; simpan(); }
+      if (p && p.t > (u.diterimaDm?.[id] || 0)) { (u.diterimaDm ||= {})[id] = p.t; simpan(u); }
       // Centang pesan terakhir, hanya kalau kita yang mengirim.
       const lawan = userDariPid(id);
       const centang = p?.dari !== saya ? '' : p.t <= (lawan?.dibacaDm?.[saya] || 0) ? 'dibaca' : p.t <= (lawan?.diterimaDm?.[saya] || 0) ? 'diterima' : 'terkirim';
-      return o && { ...o, online: !!terakhirDilihat(lawan || {})?.online, centang, akhir: p?.teks || '', t: p?.t || 0, belum: l.filter((x) => x.dari === id && x.t > (u.dibacaDm?.[id] || 0)).length };
+      return o && { ...o, centang, akhir: p?.teks || '', t: p?.t || 0, belum: l.filter((x) => x.dari === id && x.t > (u.dibacaDm?.[id] || 0)).length };
     }).filter(Boolean).sort((a, b) => b.t - a.t);
     return json(res, 200, { teman: daftar, minta: (u.minta || []).map(orang).filter(Boolean) });
   }
@@ -86,7 +86,7 @@ export async function teman(req, res, path) {
         }
       } else if (d.aksi === 'tolak') u.minta = tanpa(u.minta, pid);
       else if (d.aksi === 'hapus') { u.teman = tanpa(u.teman, pid); lain.teman = tanpa(lain.teman, saya); }
-      simpan();
+      simpan(u); simpan(lain);
     }
     return json(res, 200, { status: lain === u ? 'diri' : berteman() ? 'teman' : u.minta?.includes(pid) ? 'masuk' : lain.minta?.includes(saya) ? 'terkirim' : 'bukan' });
   }
@@ -100,12 +100,12 @@ export async function teman(req, res, path) {
     terakhir.set(saya, Date.now());
     const b = (dm[k] || []).find((x) => x.t === d.balas);
     dm[k] = [...(dm[k] || []), { dari: saya, teks, t: Date.now(), ...(b && { balas: { dari: b.dari, teks: b.teks.slice(0, 80) } }) }].slice(-100);
-    simpanPesan();
+    simpanPesan(new Set([k]));
     // Pesan yang belum dibaca ditumpuk dalam satu notifikasi.
     const belum = dm[k].filter((x) => x.dari === saya && x.t > (lain.dibacaDm?.[saya] || 0)).slice(-5);
     dorong(lain, { foto: '/foto/' + saya, baris: belum.map((x) => x.teks.replace(/\s+/g, ' ').slice(0, 100)).join('\n'), kunci: 'd' + saya, jenis: 'sosial', judul: profilPublik(u).nama, isi: teks, tujuan: 'dm-' + saya });
   }
   const t = dm[k]?.at(-1)?.t || 0;
-  if (t > (u.dibacaDm?.[pid] || 0)) { (u.dibacaDm ||= {})[pid] = t; simpan(); }
+  if (t > (u.dibacaDm?.[pid] || 0)) { (u.dibacaDm ||= {})[pid] = t; simpan(u); }
   return json(res, 200, { orang: orang(pid), dilihat: terakhirDilihat(lain), saya, pesan: dm[k] || [], diterima: lain.diterimaDm?.[saya] || 0, dibaca: lain.dibacaDm?.[saya] || 0 });
 }
