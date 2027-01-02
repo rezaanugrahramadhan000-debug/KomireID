@@ -57,7 +57,16 @@ async function tulis(nama, data) {
 }
 
 // Ditulis berurutan. Kalau gagal, perubahan ikut terkirim pada penyimpanan berikutnya.
+// Selama masih menunggu giliran, simpanan berikutnya digabung supaya antrean tidak menumpuk di memori.
+const menunggu = new Map();
 export function simpanDb(nama, data) {
-  antre = antre.then(() => tulis(nama, data)).catch((e) => console.error('MongoDB:', e.message));
+  const sudahAntre = menunggu.has(nama);
+  menunggu.set(nama, data);
+  if (sudahAntre) return antre;
+  antre = antre.then(() => {
+    const terbaru = menunggu.get(nama);
+    menunggu.delete(nama);
+    return tulis(nama, terbaru);
+  }).catch((e) => console.error('MongoDB:', e.message));
   return antre;
 }

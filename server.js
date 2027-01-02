@@ -1,4 +1,3 @@
-import { readFile, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import zlib from 'node:zlib';
 import fs from 'node:fs';
@@ -49,10 +48,9 @@ async function scrape(source, action, input) {
     const job = (async () => {
       const r = await source.actions[action].run(input);
       if (!r.ok) throw new Error(source.name + ' ' + r.data.message);
-      if (cache.size >= 500) cache.delete(cache.keys().next().value);
+      if (cache.size >= 150) cache.delete(cache.keys().next().value);
       const minutes = action === 'chapter' ? 60 : action === 'detail' || action === 'chapters' ? 15 : 3;
       cache.set(key, { data: r.data, expires: Date.now() + minutes * 60 * 1000 });
-      persist();
       return r.data;
     })().finally(() => pending.delete(key));
     pending.set(key, job);
@@ -93,16 +91,6 @@ async function cekSistem() {
 
 // Gambar ikut diambil lewat server (dan proxy). Hanya host yang muncul dari hasil scrape yang diizinkan.
 const imageHosts = new Map();
-// Cache disimpan ke file supaya setelah server dinyalakan ulang daftar langsung tampil.
-const CACHE_FILE = new URL('./cache.json', import.meta.url);
-let saving;
-function persist() {
-  saving ||= setTimeout(() => {
-    saving = null;
-    writeFile(CACHE_FILE, JSON.stringify({ cache: [...cache], hosts: [...imageHosts] })).catch((e) => console.error(e.message));
-  }, 5000);
-}
-
 function img(u, source) {
   if (!u) return u;
   imageHosts.set(new URL(u).host, source.referer);
@@ -295,14 +283,6 @@ async function api(res, url, id, c, n, req) {
   return send(res, 200, { pages });
 }
 
-try {
-  const saved = JSON.parse(await readFile(CACHE_FILE, 'utf8'));
-  for (const [k, v] of saved.cache) cache.set(k, v);
-  for (const [k, v] of saved.hosts) imageHosts.set(k, v);
-} catch (e) {
-  if (e.code !== 'ENOENT') console.error('cache.json:', e.message);
-}
-
 function sendFile(res, file, data) {
   const ext = path.extname(file);
   // HTML dan JS selalu dicek ulang; aset lain disimpan 1 hari.
@@ -392,6 +372,8 @@ http.createServer(async (req, res) => {
   }
   warm();
   setInterval(warm, 3 * 60 * 1000);
+  // Pantau pemakaian memori di Deploy Logs.
+  setInterval(() => { const m = process.memoryUsage(); console.log(`memori: heap ${(m.heapUsed / 1048576).toFixed(0)} MB, total ${(m.rss / 1048576).toFixed(0)} MB, cache ${cache.size}`); }, 5 * 60 * 1000);
   // Cek chapter baru untuk komik favorit/koleksi.
   const terbaru = async (id) => Math.max(...(await merger.chapters((await merger.open(id)).found)).keys());
   const cek = () => cekKomikBaru(terbaru).catch((e) => console.error(e.message));
