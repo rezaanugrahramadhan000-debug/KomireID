@@ -60,7 +60,7 @@ export async function teman(req, res, path) {
       // Centang pesan terakhir, hanya kalau kita yang mengirim.
       const lawan = userDariPid(id);
       const centang = p?.dari !== saya ? '' : p.t <= (lawan?.dibacaDm?.[saya] || 0) ? 'dibaca' : p.t <= (lawan?.diterimaDm?.[saya] || 0) ? 'diterima' : 'terkirim';
-      return o && { ...o, centang, akhir: p?.teks || '', t: p?.t || 0, belum: l.filter((x) => x.dari === id && x.t > (u.dibacaDm?.[id] || 0)).length };
+      return o && { ...o, online: !!terakhirDilihat(lawan || {})?.online, centang, akhir: p?.teks || '', t: p?.t || 0, belum: l.filter((x) => x.dari === id && x.t > (u.dibacaDm?.[id] || 0)).length };
     }).filter(Boolean).sort((a, b) => b.t - a.t);
     return json(res, 200, { teman: daftar, minta: (u.minta || []).map(orang).filter(Boolean) });
   }
