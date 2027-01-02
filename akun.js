@@ -114,7 +114,11 @@ function simpan() {
 const hash = (t) => createHash('sha256').update(t).digest('hex');
 const token = (req) => /(?:^|;\s*)sesi=([a-f0-9]{64})/.exec(req.headers.cookie || '')?.[1];
 const cari = (req) => { const t = token(req); return t && Object.values(users).find((u) => u.sesi.includes(hash(t))); };
-const asli = (u) => ({ nama: u.namaSendiri || u.nama, foto: u.fotoSendiri || u.foto, xp: u.xp, border: u.border, kartu: u.kartu || 'kn-polos', user: u.username });
+// Foto upload (base64, besar) tidak ikut dikirim di chat/leaderboard; cukup alamatnya.
+const fotoRingkas = (u) => u.fotoSendiri?.startsWith('data:')
+  ? `/foto/${idDari(u)}?v=${createHash('md5').update(u.fotoSendiri).digest('hex').slice(0, 8)}`
+  : u.fotoSendiri || u.foto;
+const asli = (u) => ({ nama: u.namaSendiri || u.nama, foto: fotoRingkas(u), xp: u.xp, border: u.border, kartu: u.kartu || 'kn-polos', user: u.username });
 const bolehUnduh = (u) => owner(u) || !!u?.unduh;
 // Privasi: profil terlihat secara bawaan, riwayat dan favorit tersembunyi sampai pemiliknya menyalakan.
 const privasi = (u) => ({ profil: true, riwayat: false, favorit: false, dilihat: true, ...u.privasi });
@@ -203,7 +207,7 @@ export async function akun(req, res, path) {
   if (path === '/api/config') kirim(res, 200, { clientId: CLIENT_ID });
   else if (/^\/foto\/[a-f0-9]{12}$/.test(path)) {
     // Foto profil untuk notifikasi. Profil privat tidak punya foto.
-    const u = userDariPid(path.slice(6)), foto = u ? publik(u).foto : '';
+    const u = userDariPid(path.slice(6)), foto = u && privasi(u).profil ? u.fotoSendiri || u.foto : '';
     const data = /^data:image\/jpeg;base64,(.+)$/.exec(foto);
     if (data) { res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=300' }); res.end(Buffer.from(data[1], 'base64')); }
     else if (/^https:\/\//.test(foto)) { res.writeHead(302, { Location: foto }); res.end(); }

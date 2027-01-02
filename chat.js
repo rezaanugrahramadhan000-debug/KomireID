@@ -18,7 +18,11 @@ function kabariChat(m, dari, balasan) {
 }
 const simpan = () => pakaiDb ? simpanDb('chat', { publik: { pesan, orang } }) : writeFile(FILE, JSON.stringify({ pesan, orang }), (e) => e && console.error(e.message));
 if (!Array.isArray(pesan)) { Object.assign(orang, pesan.orang); pesan = pesan.pesan || []; }
-const siar = (d) => klien.forEach((r) => r.write(`data: ${JSON.stringify(d)}\n\n`));
+// Klien yang koneksinya macet diputus supaya antrean kirimnya tidak menumpuk di memori.
+const siar = (d) => {
+  const teks = `data: ${JSON.stringify(d)}\n\n`;
+  klien.forEach((r) => { if (r.writableLength > 1e6) { klien.delete(r); r.destroy(); } else r.write(teks); });
+};
 // Privasi / foto / nama / border berubah: update orang + siarkan ke semua klien chat.
 pantauPrivasi((pid, p) => {
   const o = orang[pid];
@@ -42,7 +46,7 @@ pantauHapus((pid) => {
   simpan();
 });
 // Lengkapi username untuk pengirim lama.
-for (const [id, o] of Object.entries(orang)) { const u = userDariPid(id); if (u) o.user = profilPublik(u).user; }
+for (const [id, o] of Object.entries(orang)) { const u = userDariPid(id); if (u) { const p = profilPublik(u); o.user = p.user; o.foto = p.foto; } else if (o.foto?.startsWith('data:')) o.foto = ''; }
 const siarOnline = () => siar({ online: new Set([...klien].map((r) => r.pid || r)).size });
 setInterval(() => klien.forEach((r) => r.write(': hidup\n\n')), 25000).unref();
 const json = (res, status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
