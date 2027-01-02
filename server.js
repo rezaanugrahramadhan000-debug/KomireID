@@ -8,6 +8,7 @@ import * as voratoon from './scrape/voratoon.js';
 import * as komiku from './scrape/komiku.js';
 import * as ikiru from './scrape/ikiru.js';
 import * as kiryuu from './scrape/kiryuu.js';
+import * as shinigami from './scrape/shinigami.js';
 import { createMerger } from './merge.js';
 import { akun, hadiah, adalahOwner, bisaUnduh } from './akun.js';
 import { notif, cekKomikBaru, cekTerjadwal, kirimUmum } from './notif.js';
@@ -28,7 +29,8 @@ const sources = [
   { name: 'voratoon', prefix: '', referer: (process.env.VORATOON_BASE || 'https://14.voratoon.com') + '/', actions: voratoon.actions },
   { name: 'komiku', prefix: 'm', referer: komiku.referer, actions: komiku.actions },
   { name: 'ikiru', prefix: 'i', referer: ikiru.referer, actions: ikiru.actions },
-  { name: 'kiryuu', prefix: 'k', referer: kiryuu.referer, actions: kiryuu.actions }
+  { name: 'kiryuu', prefix: 'k', referer: kiryuu.referer, actions: kiryuu.actions },
+  { name: 'shinigami', prefix: 's', referer: shinigami.referer, actions: shinigami.actions }
 ];
 const cache = new Map();
 // Data lama (maksimal 1 jam) langsung dipakai sambil diperbarui di belakang layar.
@@ -171,7 +173,7 @@ const gambarCache = new Map(), gambarJalan = new Map();
 let gambarUkuran = 0;
 async function ambilGambar(target) {
   const headers = { 'user-agent': 'Mozilla/5.0 (Linux; Android 10; K)', referer: imageHosts.get(target.host) };
-  const r = await request(target.href, undefined, { headers, responseType: 'arraybuffer', maxRedirects: 3, maxContentLength: 15e6 });
+  const r = await request(target.href, undefined, { headers, responseType: 'arraybuffer', langsung: true, maxRedirects: 3, maxContentLength: 15e6 });
   const type = String(r.headers['content-type'] || '');
   if (r.status !== 200 || !/^image\/(jpeg|png|webp|gif|avif)/.test(type)) return;
   gambarCache.set(target.href, { type, data: r.data });

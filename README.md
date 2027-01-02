@@ -1,7 +1,7 @@
 # KomireID
 1. Pasang Node.js 20+, jalankan `npm install`, lalu `npm start`
 2. Buka http://localhost:3000
-3. Data komik gabungan Voratoon + Komiku + Ikiru + Kiryuu (cache 3 menit). Domain bisa diganti lewat VORATOON_BASE. Cek: node scrape/voratoon.js test, node scrape/komiku.js, node scrape/ikiru.js, node scrape/kiryuu.js
+3. Data komik gabungan Voratoon + Komiku + Ikiru + Kiryuu + Shinigami (cache 3 menit). Domain bisa diganti lewat VORATOON_BASE. Cek: node scrape/voratoon.js test, node scrape/komiku.js, node scrape/ikiru.js, node scrape/kiryuu.js
 4. Opsional: buat proxies.txt (host:port:user:pass per baris). Jangan di-commit.
 
 API: /api/comics?q= , /api/comics/:id , /api/comics/:id/chapters/:n
