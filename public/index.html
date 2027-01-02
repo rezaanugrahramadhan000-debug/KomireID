@@ -792,10 +792,10 @@ async function pasangBagian(no){
 pasangPapan(no);
 const isi=d=>{const el=document.getElementById('bagian');if(no!==urutan||!el)return;
 pasangSorot(([d.popular,d.ongoing,d.completed,store.get('baru',[])].find(x=>x?.length)||[]).slice(0,5),no);
-document.getElementById('perTipe').innerHTML=['Manhwa','Manhua','Manga'].map(t=>{const l=d[t.toLowerCase()];return l?.length?`<h2>${t}</h2><div class="rak">${l.map(c=>`<a href="#komik-${esc(c.id)}">${cover(c)}<small>${esc(c.judul)}</small><span class="mute">${info(c)}</span></a>`).join('')}</div>`:''}).join('');
+document.getElementById('perTipe').innerHTML=['Manhwa'].map(t=>{const l=d[t.toLowerCase()];return l?.length?`<h2>${t}</h2><div class="rak">${l.map(c=>`<a href="#komik-${esc(c.id)}">${cover(c)}<small>${esc(c.judul)}</small><span class="mute">${info(c)}</span></a>`).join('')}</div>`:''}).join('');
 document.getElementById('seriBaru').innerHTML=d.newseries?.length?`<h2>New series</h2><div class="rak">${d.newseries.map(c=>`<a href="#komik-${esc(c.id)}">${cover(c)}<small>${esc(c.judul)}</small><span class="mute">${info(c)}</span></a>`).join('')}</div>`:'';
-el.innerHTML=[['popular','Trending dan populer'],['ongoing','Komik ongoing'],['completed','Komik completed']].filter(([k])=>d[k]?.length)
-.map(([k,t])=>`<h2>${t}</h2><div class="rak">${d[k].map(c=>`<a href="#komik-${esc(c.id)}">${cover(c)}<small>${esc(c.judul)}</small></a>`).join('')}</div>${k==='ongoing'?rekomendasi(d):''}`).join('')+(d.ongoing?.length?'':rekomendasi(d))};
+el.innerHTML=[['popular','Popular'],['completed','Komik completed']].filter(([k])=>d[k]?.length)
+.map(([k,t])=>`<h2>${t}</h2><div class="rak">${d[k].map(c=>`<a href="#komik-${esc(c.id)}">${cover(c)}<small>${esc(c.judul)}</small></a>`).join('')}</div>${k==='popular'?rekomendasi(d):''}`).join('')+(d.popular?.length?'':rekomendasi(d))};
 const lama=store.get('bagian',null);if(lama)isi(lama);
 try{const d=await ambilBagian();store.set('bagian',d);if(JSON.stringify(d)!==JSON.stringify(lama))isi(d)}catch{const s=document.getElementById('sorot');if(no===urutan&&!lama&&s)pasangSorot(store.get('baru',[]).slice(0,5),no)}}
 // Spotlight: 5 komik populer teratas. Genre dimuat saat slide-nya terlihat.
