@@ -24,18 +24,7 @@ export const BORDER = [
   { id: 'hujan', nama: 'Hujan', kat: 'Elemen', desk: 'Awan, petir, dan tetesan air', harga: 400 },
   { id: 'anjing', nama: 'Anjing', kat: 'Hewan', desk: 'Telinga, ekor goyang, dan tulang', harga: 300 },
   { id: 'kucing', nama: 'Kucing', kat: 'Hewan', desk: 'Telinga, kumis, dan lonceng', harga: 300 },
-  { id: 'bunga', nama: 'Bunga', kat: 'Taman', desk: 'Aneka bunga dan kupu-kupu', harga: 350 },
-  // Eksklusif: tidak bisa dibeli, hanya diberikan owner.
-  { id: 'x-mawar', nama: 'Mawar Eksklusif', kat: 'Eksklusif', desk: 'Rangkaian mawar dan hati', harga: 0 },
-  { id: 'x-mata', nama: 'Mata Eksklusif', kat: 'Eksklusif', desk: 'Sulur hitam dengan mata merah', harga: 0 },
-  { id: 'x-venom', nama: 'Venom Eksklusif', kat: 'Eksklusif', desk: 'Duri ungu gelap', harga: 0 },
-  { id: 'x-rahang', nama: 'Rahang Eksklusif', kat: 'Eksklusif', desk: 'Lingkaran taring merah', harga: 0 },
-  { id: 'x-sayap', nama: 'Sayap Eksklusif', kat: 'Eksklusif', desk: 'Sayap putih dan lingkaran emas', harga: 0 },
-  { id: 'x-api', nama: 'Api Eksklusif', kat: 'Eksklusif', desk: 'Api biru dan bintang', harga: 0 },
-  { id: 'x-naga', nama: 'Naga Eksklusif', kat: 'Eksklusif', desk: 'Naga hijau mengejar mutiara', harga: 0 },
-  { id: 'x-rantai', nama: 'Rantai Eksklusif', kat: 'Eksklusif', desk: 'Rantai perak dan bulan sabit', harga: 0 },
-  { id: 'x-kucing', nama: 'Kucing Eksklusif', kat: 'Eksklusif', desk: 'Telinga, ekor, dan lonceng', harga: 0 },
-  { id: 'x-anjing', nama: 'Anjing Eksklusif', kat: 'Eksklusif', desk: 'Telinga, pita, dan tulang', harga: 0 }];
+  { id: 'bunga', nama: 'Bunga', kat: 'Taman', desk: 'Aneka bunga dan kupu-kupu', harga: 350 },];
 const EKSKLUSIF = BORDER.filter((b) => b.kat === 'Eksklusif').map((b) => b.id);
 
 // Kartu nama: latar animasi di belakang nama. Id diawali 'kn-'.
