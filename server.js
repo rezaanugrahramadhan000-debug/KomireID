@@ -17,12 +17,18 @@ import { teman } from './teman.js';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 
+// Hemat RAM (paket Railway kecil) dan jangan sampai satu error mematikan server.
+process.on('unhandledRejection', (e) => console.error('unhandledRejection:', e?.stack || e));
+process.on('uncaughtException', (e) => console.error('uncaughtException:', e?.stack || e));
+
 const { request } = voratoon;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
 const PUBLIC = path.join(__dirname, 'public');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.jpg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json' };
 const sharp = await import('sharp').then((m) => m.default, () => null);
+sharp?.cache(false);
+sharp?.concurrency(1);
 
 // Sumber data: scraper, hasilnya disimpan sementara di memori agar situs sumber tidak dibanjiri.
 const sources = [
@@ -110,7 +116,7 @@ async function perkecil(key, g) {
   if (!coverCache.has(key)) {
     try {
       const data = await sharp(g.data).resize({ width: 300, withoutEnlargement: true }).webp({ quality: 68 }).toBuffer();
-      if (coverCache.size >= 600) coverCache.delete(coverCache.keys().next().value);
+      if (coverCache.size >= 200) coverCache.delete(coverCache.keys().next().value);
       coverCache.set(key, { type: 'image/webp', data });
     } catch { return g; }
   }
@@ -135,7 +141,7 @@ async function ringankan(key, g) {
     halamanCache.set(key, hasil);
     halamanUkuran += hasil.data.length;
     for (const [k, v] of halamanCache) {
-      if (halamanUkuran <= 60e6) break;
+      if (halamanUkuran <= 25e6) break;
       halamanCache.delete(k);
       halamanUkuran -= v.data.length;
     }
@@ -168,7 +174,7 @@ async function image(res, u, w) {
   res.writeHead(200, { 'Content-Type': g.type, 'Content-Length': g.data.length, 'Cache-Control': 'public, max-age=2592000, immutable' });
   res.end(g.data);
 }
-// Cache gambar di memori (maks. 80 MB, yang terlama dibuang).
+// Cache gambar di memori (maks. 30 MB, yang terlama dibuang).
 const gambarCache = new Map(), gambarJalan = new Map();
 let gambarUkuran = 0;
 async function ambilGambar(target) {
@@ -179,7 +185,7 @@ async function ambilGambar(target) {
   gambarCache.set(target.href, { type, data: r.data });
   gambarUkuran += r.data.length;
   for (const [k, v] of gambarCache) {
-    if (gambarUkuran <= 80e6) break;
+    if (gambarUkuran <= 30e6) break;
     gambarCache.delete(k);
     gambarUkuran -= v.data.length;
   }
@@ -371,6 +377,7 @@ http.createServer(async (req, res) => {
       : sendFile(res, file, data));
   } catch (e) {
     console.error(e.message);
+    if (res.headersSent) return res.end();
     send(res, 502, { error: 'Gagal mengambil data dari sumber' });
   }
 }).listen(PORT, process.env.HOST, () => {
