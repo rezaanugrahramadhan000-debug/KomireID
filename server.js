@@ -20,6 +20,13 @@ import { createHash } from 'node:crypto';
 process.on('unhandledRejection', (e) => console.error('unhandledRejection:', e?.stack || e));
 process.on('uncaughtException', (e) => console.error('uncaughtException:', e?.stack || e));
 
+// Jejak memori: baris terakhir sebelum crash menunjukkan pekerjaan yang memakan RAM.
+const jejak = (apa) => {
+  const heap = process.memoryUsage().heapUsed / 1048576;
+  if (process.uptime() < 90 || heap > 200) console.log(`[jejak ${process.uptime().toFixed(1)}s ${heap.toFixed(0)}MB] ${apa}`);
+};
+jejak('data selesai dimuat');
+
 const { request } = voratoon;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
@@ -46,10 +53,12 @@ async function scrape(source, action, input) {
   if (hit && hit.expires > Date.now()) return hit.data;
   if (!pending.has(key)) {
     const job = (async () => {
+      jejak('ambil ' + key);
       const r = await source.actions[action].run(input);
       if (!r.ok) throw new Error(source.name + ' ' + r.data.message);
       if (cache.size >= 150) cache.delete(cache.keys().next().value);
       const minutes = action === 'chapter' ? 60 : action === 'detail' || action === 'chapters' ? 15 : 3;
+      jejak('selesai ' + key);
       cache.set(key, { data: r.data, expires: Date.now() + minutes * 60 * 1000 });
       return r.data;
     })().finally(() => pending.delete(key));
@@ -304,6 +313,7 @@ function send(res, status, body, type = 'application/json') {
 http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
+    if (!/^\/(img|cover)/.test(url.pathname)) jejak('minta ' + url.pathname);
     res.gzip = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
     const [a, b, id, c, n] = url.pathname.split('/').filter(Boolean);
 
@@ -362,18 +372,6 @@ http.createServer(async (req, res) => {
   }
 }).listen(PORT, process.env.HOST, () => {
   console.log(`KomireID: http://localhost:${PORT}`);
-  // Siapkan daftar beranda sejak server dinyalakan.
-  const warm = () => {
-    // Genre spotlight (5 teratas) disiapkan sebelum ada yang membuka.
-    merger.list('popular').then((l) => Promise.allSettled(l.slice(0, 5).map((x) => detailSaja(x.id)))).catch((e) => console.error(e.message));
-    ['home', 'popular', 'ongoing', 'completed'].forEach((a) => merger.list(a).catch((e) => console.error(e.message)));
-    merger.list('browse', '1').catch((e) => console.error(e.message));
-    scrape(sources[0], 'newseries').catch((e) => console.error(e.message));
-  }
-  warm();
-  setInterval(warm, 3 * 60 * 1000);
-  // Pantau pemakaian memori di Deploy Logs.
-  setInterval(() => { const m = process.memoryUsage(); console.log(`memori: heap ${(m.heapUsed / 1048576).toFixed(0)} MB, total ${(m.rss / 1048576).toFixed(0)} MB, cache ${cache.size}`); }, 5 * 60 * 1000);
   // Cek chapter baru untuk komik favorit/koleksi.
   const terbaru = async (id) => Math.max(...(await merger.chapters((await merger.open(id)).found)).keys());
   const cek = () => cekKomikBaru(terbaru).catch((e) => console.error(e.message));

@@ -27,6 +27,8 @@ export async function muat(nama, file, dariFile = (x) => x) {
   const isi = await db.collection(nama).find().toArray();
   if (isi.length) {
     for (const d of isi) terakhir.set(nama + '/' + d._id, JSON.stringify(d.data));
+    const huruf = isi.reduce((a, d) => a + terakhir.get(nama + '/' + d._id).length, 0);
+    console.log(`data ${nama}: ${isi.length} dokumen, ${(huruf / 1048576).toFixed(1)} MB`);
     return Object.fromEntries(isi.map((d) => [d._id, d.data]));
   }
   const lama = bacaFile(file);
