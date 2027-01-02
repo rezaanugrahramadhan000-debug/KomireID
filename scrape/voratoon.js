@@ -41,10 +41,12 @@ const viaProxy = () => proxies.length ? { httpsAgent: proxies[turn++ % proxies.l
 
 export async function request(url, params, extra = {}) {
   const tries = proxies.length ? 4 : 3;
+  // langsung: percobaan pertama tanpa proxy (hemat kuota), proxy baru dipakai kalau ditolak.
+  const { langsung, ...opsi } = extra;
   for (let i = 1; ; i++) {
     let res;
     try {
-      res = await axios({ url, params, timeout: i === 1 ? 7000 : 15000, headers: HEAD, validateStatus: () => true, ...viaProxy(), ...extra });
+      res = await axios({ url, params, timeout: i === 1 ? 7000 : 15000, headers: HEAD, validateStatus: () => true, ...(langsung && i === 1 ? {} : viaProxy()), ...opsi });
     } catch (e) {
       if (i >= tries) throw e;
       await new Promise((r) => setTimeout(r, i * 250));
