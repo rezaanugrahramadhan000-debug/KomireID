@@ -41,18 +41,17 @@ const viaProxy = () => proxies.length ? { httpsAgent: proxies[turn++ % proxies.l
 
 export async function request(url, params, extra = {}) {
   const tries = proxies.length ? 4 : 3;
-  // langsung: percobaan pertama tanpa proxy (hemat kuota), proxy baru dipakai kalau ditolak.
-  const { langsung, ...opsi } = extra;
+  // Percobaan pertama selalu tanpa proxy; proxy hanya cadangan, jadi proxy mati tidak mematikan sumber lain.
   for (let i = 1; ; i++) {
     let res;
     try {
-      res = await axios({ url, params, timeout: i === 1 ? 7000 : 15000, headers: HEAD, validateStatus: () => true, ...(langsung && i === 1 ? {} : viaProxy()), ...opsi });
+      res = await axios({ url, params, timeout: i === 1 ? 7000 : 15000, headers: HEAD, validateStatus: () => true, ...(i === 1 ? {} : viaProxy()), ...extra });
     } catch (e) {
       if (i >= tries) throw e;
       await new Promise((r) => setTimeout(r, i * 250));
       continue;
     }
-    if (![403, 407, 429, 500, 502, 503, 504].includes(res.status) || i >= tries) return res;
+    if (![402, 403, 407, 429, 500, 502, 503, 504].includes(res.status) || i >= tries) return res;
     await new Promise((r) => setTimeout(r, i * 250));
   }
 }
